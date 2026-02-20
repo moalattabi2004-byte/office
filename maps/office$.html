@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Interactive Floor Map</title>
+
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster/dist/MarkerCluster.css">
+<link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster/dist/MarkerCluster.Default.css">
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://unpkg.com/leaflet.markercluster/dist/leaflet.markercluster.js"></script>
+
+<style>
+body { margin:0; font-family:sans-serif; }
+
+#map {
+  position:absolute;
+  left:260px;
+  right:0;
+  top:0;
+  bottom:0;
+}
+
+#sidebar {
+  position:absolute;
+  left:0;
+  top:0;
+  bottom:0;
+  width:260px;
+  background:#f6f6f6;
+  box-shadow:2px 0 6px rgba(0,0,0,.25);
+  padding:10px;
+  overflow-y:auto;
+}
+
+#search, #tagsFilter {
+  width:100%;
+  margin-bottom:6px;
+  padding:6px;
+}
+
+#categoryBar {
+  display:flex;
+  flex-wrap:wrap;
+  gap:6px;
+  margin-top:10px;
+}
+
+.catBtn {
+  padding:6px 10px;
+  border-radius:6px;
+  cursor:pointer;
+  font-size:14px;
+  border:1px solid #ccc;
+  background:#eee;
+  user-select:none;
+}
+
+.catBtn.active {
+  background:#2b7cff;
+  color:white;
+  border-color:#2b7cff;
+}
+
+.catBtn.food.active {
+  background:#b30000;
+  border-color:#b30000;
+}
+
+.marker-label {
+  font-size:12px;
+  white-space:nowrap;
+}
+
+.drink { color:#2b7cff; }
+.food { color:#b30000; }
+
+h2 {
+  margin-top:0;
+}
+</style>
+</head>
+
+<body>
+
+<div id="sidebar">
+  <h2>Map Explorer</h2>
+  <input id="search" placeholder="Search name / tags / description">
+  <input id="tagsFilter" placeholder="Filter tags (comma separated)">
+  <div id="categoryBar"></div>
+</div>
+
+<div id="map"></div>
+
+<script>
+
+// ======================
+// IMAGE SETTINGS
+// ======================
+
+const imageWidth = 3024;
+const imageHeight = 4032;
+const bounds = [[0,0],[imageHeight,imageWidth]];
+
+// ======================
+// MAP
+// ======================
+
+const map = L.map("map", {
+  crs:L.CRS.Simple,
+  minZoom:-3,
+  maxZoom:2,
+  zoomSnap:0.25
+});
+
+L.imageOverlay("maps/floorplan.jpg", bounds).addTo(map);
+map.fitBounds(bounds);
+
+// ======================
+// ICON
+// ======================
+
+function makeIcon(cat,name){
+  const emoji = cat==="drink" ? "🍼" : "🍕";
+
+  return L.divIcon({
+    className:cat,
+    html:`
+      <div style="text-align:center">
+        <div>${emoji}</div>
+        <div class="marker-label">${name}</div>
+      </div>
+    `,
+    iconSize:[70,40],
+    iconAnchor:[35,20]
+  });
+}
+
+// ======================
+// DATA (EDIT THIS SECTION)
+// ======================
+
+const data = [
+  {
+    id:"drink1",
+    name:"Milk",
+    cat:"drink",
+    tags:["cold","sweet"],
+    description:"Refreshing cold drink.",
+    x:1200,
+    y:1500
+  },
+  {
+    id:"food1",
+    name:"Pizza",
+    cat:"food",
+    tags:["hot","cheese"],
+    description:"Hot pizza slices.",
+    x:2000,
+    y:1800
+  }
+];
+
+// ======================
+// MARKERS
+// ======================
+
+const markers = new Map();
+const cluster = L.markerClusterGroup();
+map.addLayer(cluster);
+
+data.forEach(d=>{
+  const m=L.marker([d.y,d.x],{
+    icon:makeIcon(d.cat,d.name)
+  });
+
+  m.bindPopup(`
+    <div style="min-width:220px">
+      <h3 style="margin:0 0 6px 0">${d.name}</h3>
+      <b>Category:</b> ${d.cat}<br>
+      <b>Tags:</b> ${d.tags.join(", ") || "None"}<br><br>
+      ${d.description || ""}
+    </div>
+  `);
+
+  markers.set(d.id,m);
+});
+
+// ======================
+// CATEGORY SYSTEM
+// ======================
+
+const activeCategories = new Set();
+
+function getAllCategories(){
+  return [...new Set(data.map(d=>d.cat))];
+}
+
+function renderCategoryBar(){
+  const bar=document.getElementById("categoryBar");
+  bar.innerHTML="";
+
+  getAllCategories().forEach(cat=>{
+    activeCategories.add(cat);
+
+    const btn=document.createElement("div");
+    btn.className="catBtn active "+cat;
+    btn.textContent=cat.toUpperCase();
+
+    btn.onclick=()=>{
+      if(activeCategories.has(cat)){
+        activeCategories.delete(cat);
+        btn.classList.remove("active");
+      } else {
+        activeCategories.add(cat);
+        btn.classList.add("active");
+      }
+      renderMarkers();
+    };
+
+    bar.appendChild(btn);
+  });
+}
+
+function renderMarkers(){
+  cluster.clearLayers();
+
+  const q=document.getElementById("search").value.toLowerCase().trim();
+  const tagFilter=document.getElementById("tagsFilter")
+    .value.toLowerCase()
+    .split(",")
+    .map(t=>t.trim())
+    .filter(Boolean);
+
+  data.forEach(d=>{
+
+    if(!activeCategories.has(d.cat)) return;
+
+    const hay=(d.name+" "+d.tags.join(" ")+" "+(d.description||"")).toLowerCase();
+    if(q && !hay.includes(q)) return;
+
+    for(const t of tagFilter){
+      if(!d.tags.map(x=>x.toLowerCase()).includes(t)) return;
+    }
+
+    cluster.addLayer(markers.get(d.id));
+  });
+}
+
+// ======================
+// INIT
+// ======================
+
+renderCategoryBar();
+renderMarkers();
+
+document.getElementById("search").addEventListener("input",renderMarkers);
+document.getElementById("tagsFilter").addEventListener("input",renderMarkers);
+
+</script>
+</body>
+</html>
